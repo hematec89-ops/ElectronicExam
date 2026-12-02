@@ -148,6 +148,7 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbxwF2wnC1nziULn9eaw4Mlx
 
 let currentExamId = '', currentExamName = '', currentQuestions = [];
 let currentGradingRowIndex = null, currentGradingDetails = [];
+let globalAdminDetails = []; // مصفوفة لحفظ بيانات الإجابات لتجنب مشاكل النصوص
 let examTimerInterval = null;
 let examTimeLeft = 0;
 let totalValidQuestions = 0;
@@ -277,7 +278,7 @@ async function startExam() {
     
     document.getElementById('mainHeaderTitle').textContent = `✨ ${user.fullName} - ${currentExamName}`;
 
-    // إضافة E7 و E8 للاختبارات الإنجليزية والرياضيات
+    // تحديد نوع الاختبار
     isMathExam = currentExamId === 'E3' || currentExamId === 'E4' || currentExamId === 'E8'; 
     isEnglishExam = currentExamId === 'E5' || currentExamId === 'E6' || currentExamId === 'E7';  
     
@@ -489,7 +490,6 @@ function saveDraftAnswers() {
     localStorage.setItem(`exam_draft_${user.fullName}_${currentExamId}`, JSON.stringify(draftAnswers));
 }
 
-// تم تحصين هذه الدالة لمنع خطأ text.replace
 function formatMathFractions(text) {
     if (text === null || text === undefined) return '';
     const str = String(text);
@@ -504,7 +504,6 @@ function renderQuestions() {
     let currentPassage = ''; 
 
     currentQuestions.forEach((q, idx) => {
-        // تحصين النص ليكون String دائماً
         let qText = String(q.text || ''); 
         qText = formatMathFractions(qText);
         qText = isMathExam ? toArabicNumerals(qText) : qText;
@@ -541,7 +540,6 @@ function renderQuestions() {
         let input = '';
         if (q.options && q.options.length > 0) {
             input = q.options.map(opt => {
-                // تحصين الخيارات لتكون String دائماً
                 let optText = String(opt || '');
                 optText = formatMathFractions(optText);
                 optText = isMathExam ? toArabicNumerals(optText) : optText;
@@ -771,32 +769,41 @@ async function loadAdminResults() {
             const box = document.getElementById('adminResultsList');
             if(data.results.length === 0) { box.innerHTML = '<p style="text-align:center; color:#666; font-weight:bold;">لا توجد نتائج بعد لمادتك.</p>'; return; }
             
-            box.innerHTML = data.results.map(r => {
+            // تخزين البيانات في مصفوفة عامة لتجنب مشاكل علامات التنصيص في النصوص الإنجليزية
+            globalAdminDetails = data.results.map(r => r.detailsJson);
+
+            box.innerHTML = data.results.map((r, index) => {
                 const isPending = r.status === 'قيد المراجعة';
                 const total = Number(r.autoScore) + Number(r.essayScore);
-                const encodedDetails = encodeURIComponent(r.detailsJson);
                 const isMath = r.examId === 'E3' || r.examId === 'E4' || r.examId === 'E8';
                 const displayTotal = isMath ? toArabicNumerals(total) : total;
                 const displayTotalScore = isMath ? toArabicNumerals(r.totalScore) : r.totalScore;
 
+                // نمرر index بدلاً من النص الطويل
                 return `
                 <div style="border:2px solid #e2e8f0; padding:16px; border-radius:16px; margin-bottom:12px; background:#f8fafc;">
                     <div style="font-weight:bold; color:#0ea5e9; font-size:18px;">${r.studentName}</div>
                     <div style="font-size:14px; color:#64748b; margin:5px 0;">${r.examName} <br> ${r.date}</div>
                     <div style="font-size:16px; margin-bottom:10px; font-weight:bold;">الدرجة: <span style="color:#16a34a;">${displayTotal} / ${displayTotalScore}</span> <span style="font-size:13px; color:${isPending ? '#d97706' : '#16a34a'}; margin-right:10px;">(${r.status})</span></div>
-                    ${isPending ? `<button class="btn-primary" style="background:#f59e0b; box-shadow:0 4px 0 #d97706; padding:10px; font-size:15px;" onclick="openGradingModal(${r.rowIndex}, '${encodedDetails}')">✍️ تصحيح المقالي</button>` : ''}
+                    ${isPending ? `<button class="btn-primary" style="background:#f59e0b; box-shadow:0 4px 0 #d97706; padding:10px; font-size:15px;" onclick="openGradingModal(${r.rowIndex}, ${index})">✍️ تصحيح المقالي</button>` : ''}
                 </div>`;
             }).join('');
         }
     } catch(e) { toast('فشل تحميل النتائج'); }
 }
 
-function openGradingModal(rowIndex, encodedJson) {
+function openGradingModal(rowIndex, detailIndex) {
     currentGradingRowIndex = rowIndex;
-    currentGradingDetails = JSON.parse(decodeURIComponent(encodedJson));
+    try {
+        currentGradingDetails = JSON.parse(globalAdminDetails[detailIndex]);
+    } catch (e) {
+        toast('حدث خطأ في قراءة بيانات الإجابات');
+        return;
+    }
+
     const container = document.getElementById('essayQuestionsContainer');
     const essays = currentGradingDetails.filter(q => q.type === 'essay');
-    if (essays.length === 0) return toast('لا توجد أسئلة مقالية');
+    if (essays.length === 0) return toast('لا توجد أسئلة مقالية في هذا الاختبار');
     
     container.innerHTML = essays.map((q, i) => `
         <div style="border:2px solid #fcd34d; padding:16px; border-radius:12px; margin-bottom:15px; background:#fffbeb;">
